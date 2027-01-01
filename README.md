@@ -102,8 +102,8 @@ python query.py --name "LPR 1Y"      # 某指标历史序列
 python verify.py                 # 列出全部判断，按到期日排序
 python verify.py --overdue       # 只看已到期、还没验的
 python verify.py --due 2026-09-04
-python verify.py --hit 3         # 第 3 条：没翻车
-python verify.py --miss 3 --note "非农只掉 1 万，没到门槛，但方向也判错了"
+python verify.py --hit id:3      # 复制列表中的记录 ID（不是列表中第 3 行）
+python verify.py --miss id:3 --note "非农只掉 1 万，没到门槛，但方向也判错了"
 python verify.py --stat          # 命中率
 ```
 
@@ -123,3 +123,5 @@ python verify.py --stat          # 命中率
 | 政策可能转向 | 9 月社融增速回到 8% 以上、PMI 站上 50 |
 
 差别在于：**合格的翻车线，到了那天你自己就知道该打勾还是打叉，不需要再争论。**
+
+验收记录使用 `id:数字`，不接受旧式排序序号。重导会刷新未验记录的 ID；旧 ID 只会报错，不会指向别的判断。已验记录以判断原文、翻车线、到期日等完整内容区分，避免同一方向的不同判断互相覆盖。离线回归：`python -m unittest discover -s tests`（内存 SQLite，不碰已有数据）。
