@@ -96,12 +96,17 @@ def ingest(conn, payload: dict) -> dict:
         if isinstance(f, dict) and f.get("due"):
             calls.append((day, "play", it["do"][:40], it["do"], f["text"], f["due"]))
 
+    # The short display reference is a label, not an identity: several
+    # predictions can share a cross-dimension pair or the first 40 characters.
+    calls = list(dict.fromkeys(calls))
     for day_, kind, ref, judge, ftext, due in calls:
         row = cur.execute(
-            "SELECT verdict FROM call WHERE day=? AND kind=? AND ref=?", (day_, kind, ref)
+            "SELECT 1 FROM call WHERE day=? AND kind=? AND ref=? AND judge=? AND falsify=? AND due=? "
+            "AND verdict IS NOT NULL AND verdict NOT IN ('', 'pending') LIMIT 1",
+            (day_, kind, ref, judge, ftext, due),
         ).fetchone()
-        if row and row[0] not in (None, "", "pending"):
-            skipped += 1          # 已经验过尸的判断，保留结果
+        if row:
+            skipped += 1
             continue
         cur.execute(
             "INSERT INTO call(day,kind,ref,judge,falsify,due,verdict) VALUES(?,?,?,?,?,?,?)",

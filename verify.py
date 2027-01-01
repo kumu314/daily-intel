@@ -8,8 +8,8 @@
     python verify.py                     列出全部判断，按到期日排序
     python verify.py --overdue           只看已到期、还没验的（最常用的一个）
     python verify.py --due 2026-09-04    只看某天到期的
-    python verify.py --hit 3             第 3 条：没翻车，记一笔
-    python verify.py --miss 3 --note "非农只掉 1 万，没到 10 万门槛，但我判的方向也错了"
+    python verify.py --hit id:3          记录 ID 3：没翻车，记一笔
+    python verify.py --miss id:3 --note "非农只掉 1 万，没到 10 万门槛，但我判的方向也错了"
     python verify.py --stat              命中率统计（这套系统的成绩单）
 """
 import sqlite3
@@ -40,21 +40,13 @@ def rows(conn, due=None, overdue=False):
     return conn.execute(sql, args).fetchall()
 
 
-def seq_map(conn):
-    """稳定编号：按全量（due,id 排序）生成 1..N。
-    数据库自增 id 会因为反复导入而漂移（今天可能是 24，明天变 36），
-    直接把 id 当编号给用户用，命令会失效。所以这里统一转成 1..N。"""
-    return {r[0]: i for i, r in enumerate(rows(conn), 1)}
-
-
 def show(conn, rs):
-    smap = seq_map(conn)
+    total = conn.execute("SELECT COUNT(*) FROM call").fetchone()[0]
     print(f"\n今天是 {TODAY}\n" + "=" * 78)
     for cid, day, kind, ref, judge, fal, due, verdict, note in rs:
         v = verdict or "pending"
-        no = smap.get(cid, "?")
         flag = "  <<< 到期了，快验" if (due <= TODAY and v == "pending") else ""
-        print(f"\n{ICON.get(v, '[  ]')} 第{no}条 [{KIND.get(kind, kind)}] {ref}   (作于 {day}){flag}")
+        print(f"\n{ICON.get(v, '[  ]')} id:{cid} [{KIND.get(kind, kind)}] {ref}   (作于 {day}){flag}")
         print(f"    判断：{judge[:70]}{'...' if len(judge) > 70 else ''}")
         print(f"    翻车线：{fal}")
         print(f"    到期日：{due}", end="")
@@ -65,8 +57,8 @@ def show(conn, rs):
         else:
             print()
     print("\n" + "=" * 78)
-    print(f"显示 {len(rs)} 条（共 {len(smap)} 条）。编号按到期日固定，重新导入不会错位。")
-    print("用 python verify.py --hit <编号> 或 --miss <编号> 记录结果。")
+    print(f"显示 {len(rs)} 条（共 {total} 条）。用列表中的 id:数字 记录结果，不使用排序位置。")
+    print("用 python verify.py --hit id:数字 或 --miss id:数字 记录结果。")
 
 
 def stat(conn):
@@ -95,20 +87,23 @@ def stat(conn):
     print("=" * 78)
 
 
-def mark(conn, seq, verdict, note):
-    """seq 是给用户的稳定编号（1..N），内部翻译成数据库 id"""
-    order = rows(conn)
-    if not 1 <= seq <= len(order):
-        print(f"编号 {seq} 不存在，现在只有 {len(order)} 条。先跑 python verify.py 看看。")
-        return
-    cid = order[seq - 1][0]
-    conn.execute(
-        "UPDATE call SET verdict=?, verdict_note=?, checked_at=datetime('now','localtime') WHERE id=?",
-        (verdict, note or "", cid),
-    )
-    conn.commit()
-    word = "没翻车" if verdict == "hit" else "翻车了"
-    print(f"已记录：第{seq}条「{order[seq - 1][3]}」→ {word}")
+def mark(conn, token, verdict, note):
+    """A stale or positional identifier must never update a different record."""
+    raw = str(token)
+    if not raw.startswith("id:") or not raw[3:].isascii() or not raw[3:].isdecimal():
+        raise ValueError("请重新运行 verify.py 并复制 id:数字；旧式排序编号不会写入。")
+    digits = raw[3:].lstrip("0")
+    if not digits or len(digits)>19 or int(digits)>9223372036854775807:
+        raise ValueError("记录 ID 无效。")
+    cid = int(digits)
+    with conn:
+        changed = conn.execute(
+            "UPDATE call SET verdict=?, verdict_note=?, checked_at=datetime('now','localtime') WHERE id=?",
+            (verdict, note or "", cid),
+        ).rowcount
+        if not changed:
+            raise ValueError("此记录已不存在（可能已重新导入）。请重新查看列表；未修改任何记录。")
+    print(f"已记录：id:{cid} → {'没翻车' if verdict == 'hit' else '翻车了'}")
     if note:
         print(f"  备注：{note}")
 
@@ -133,7 +128,10 @@ def main():
         note = ""
         if "--note" in a:
             note = a[a.index("--note") + 1]
-        mark(conn, int(a[1]), "hit" if a[0] == "--hit" else "miss", note)
+        try:
+            mark(conn, a[1] if len(a)>1 else "", "hit" if a[0] == "--hit" else "miss", note)
+        except ValueError as e:
+            sys.exit(str(e))
     else:
         print(__doc__)
     conn.close()
